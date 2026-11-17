@@ -7,6 +7,10 @@ local M = {}
 -- Catalog source: https://github.com/nielsvaes/dcs-sms-prefabs
 M.RAW_BASE = 'https://raw.githubusercontent.com/nielsvaes/dcs-sms-prefabs/main/'
 
+-- Community ingest worker (tools/ingest-worker) endpoint for in-editor
+-- uploads. Empty = uploads disabled; the Share dialog says so.
+M.SUBMIT_URL = ''
+
 -- Manifest path within the repo.
 M.MANIFEST_PATH = 'index.json'
 
