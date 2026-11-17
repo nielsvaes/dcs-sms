@@ -8,9 +8,9 @@
 -- The upload itself is a job pumped one step per UpdateManager tick, exactly
 -- like community_fetch: the transport never blocks the editor.
 --
--- No request signing yet — see docs/superpowers/specs/2026-09-19-community-prefab-upload.md.
--- The shared-key HMAC and Ed25519 identity layers are extra headers on this
--- same POST when they land.
+-- Each POST is signed: share_identity.sign_headers adds the Ed25519 signature,
+-- key and timestamp headers, and the worker verifies them (replay-checked).
+-- See docs/superpowers/specs/2026-09-19-community-prefab-upload.md.
 
 local cfg = require('dcs_sms_me.community_config')
 

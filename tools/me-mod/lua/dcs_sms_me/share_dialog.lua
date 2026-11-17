@@ -118,8 +118,9 @@ local function refresh_key_label(fp)
         local id = identity.load(paths.ROOT)
         fp = id and identity.fingerprint(id.pub)
     end
-    local text = fp and ('Your submitter key: ' .. fp .. '  (back up identity.json to keep it)')
-        or 'A submitter key is created on your first submission (saved as identity.json).'
+    -- Kept short: the label shares its row with the key button (w - 110).
+    local text = fp and ('Key: ' .. fp .. '  (back up identity.json)')
+        or 'Key is created on first submit (identity.json).'
     pcall(function() W.key_lbl:setText(text) end)
 end
 

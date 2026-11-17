@@ -75,7 +75,8 @@ function M.entropy_pool(extra, tick)
         parts[#parts + 1] = tostring(n) .. now_us() .. tostring({})
         if tick and i % 8 == 0 then tick() end
     end
-    math.randomseed(os.time())
+    -- No math.randomseed here: the ME shares one generator, and reseeding it
+    -- would change random sequences for every other mod in the editor.
     parts[#parts + 1] = tostring(math.random()) .. tostring(math.random())
     return table.concat(parts, '|')
 end
