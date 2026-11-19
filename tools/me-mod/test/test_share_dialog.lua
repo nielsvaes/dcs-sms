@@ -66,7 +66,7 @@ check('unticking the last clears the preview', top == nil and #st == 0)
 
 -- ---- tag options (seed + cached catalog, de-duplicated, sorted) ----
 local opts = dialog.tag_options(nil)
-check('no catalog -> site tags offered in site order', #opts == 19 and opts[1] == 'airbase' and opts[19] == 'modern-day', table.concat(opts, ','))
+check('no catalog -> site tags offered A-Z', #opts == 19 and opts[1] == 'aaa' and opts[19] == 'ww-ii', table.concat(opts, ','))
 opts = dialog.tag_options('{"schema":' .. require('dcs_sms_me.community_config').SCHEMA_VERSION .. ',"generated":"x","prefabs":[{"name":"P","author":"a","path":"p.prefab","tags":["Zulu","sam"]}]}')
 local seen = {}
 for _, t in ipairs(opts) do seen[t] = (seen[t] or 0) + 1 end

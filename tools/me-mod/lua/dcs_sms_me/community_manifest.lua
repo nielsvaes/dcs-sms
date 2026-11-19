@@ -85,8 +85,7 @@ function M.all_tags(entries)
 end
 
 -- Tags offered by the Share dialog's picker: the community site's tag list
--- (Andrew, 19 Nov 2026), in the site's order. Catalog tags not in this list
--- are appended by tag_options.
+-- (Andrew, 19 Nov 2026). tag_options merges in catalog tags and sorts A-Z.
 M.SEED_TAGS = {
     'airbase', 'plane', 'helicopter', 'spawn-in-fixed-pos', 'sam-site', 'aaa',
     'aircraft-carrier', 'infantry', 'ground-units', 'farp', 'fob', 'shorad',
@@ -94,17 +93,13 @@ M.SEED_TAGS = {
     'modern-day',
 }
 
--- Site tags in site order, then any other catalog tags (lowercase, sorted), unique.
+-- Site tags plus any other catalog tags, unique, alphabetical.
 function M.tag_options(entries)
-    local out, seen, extra = {}, {}, {}
-    for _, t in ipairs(M.SEED_TAGS) do
-        if not seen[t] then seen[t] = true; out[#out + 1] = t end
-    end
-    for _, t in ipairs(M.all_tags(entries)) do
-        if not seen[t] then seen[t] = true; extra[#extra + 1] = t end
-    end
-    table.sort(extra)
-    for _, t in ipairs(extra) do out[#out + 1] = t end
+    local out, seen = {}, {}
+    local function add(t) if not seen[t] then seen[t] = true; out[#out + 1] = t end end
+    for _, t in ipairs(M.SEED_TAGS) do add(t) end
+    for _, t in ipairs(M.all_tags(entries)) do add(t) end
+    table.sort(out)
     return out
 end
 
