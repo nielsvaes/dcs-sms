@@ -1,7 +1,9 @@
 -- share_dialog.lua — "Share to community…" for one prefab in My Prefabs.
 --
--- sms_window modal: Name / Author / Description / Tags, a checklist of the most
--- recent DCS screenshots to attach, Submit / Cancel. Submit runs the local
+-- sms_window modal: Name / Author / Description (all required), a tag picker
+-- (checkboxes; at least one required; seed + cached-catalog tags), a checklist
+-- of the most recent DCS screenshots to attach with a preview of the last one
+-- ticked, Submit / Cancel. Submit runs the local
 -- pure-data pre-check (prefab_safe_load), then drives a share_submit job one
 -- step per UpdateManager tick — the editor never blocks. The result (PR link or
 -- a readable reason) lands in the footer; on success an Open PR button appears.
@@ -16,6 +18,10 @@ local CheckBox; do local ok, m = pcall(require, 'CheckBox'); if ok then CheckBox
 local Skin;     do local ok, m = pcall(require, 'Skin');     if ok then Skin     = m end end
 -- Not a global in the ME's Lua state: require it, like sms_window/prefab_manager.
 local UpdateManager; do local ok, m = pcall(require, 'UpdateManager'); if ok then UpdateManager = m end end
+
+-- Paints a local image file onto a Static (same mechanism as the Community tab).
+local SkinUtils; do local ok, m = pcall(require, 'SkinUtils'); if ok then SkinUtils = m end end
+local image_fit; do local ok, m = pcall(require, 'dcs_sms_me.community_image_fit'); if ok then image_fit = m end end
 
 local sms_skins; do local ok, m = pcall(require, 'dcs_sms_me.sms_skins'); if ok then sms_skins = m end end
 
@@ -70,6 +76,29 @@ function M.save_author(root, author)
     if not f then return false end
     f:write(tostring(author or '')); f:close()
     return true
+end
+
+-- Preview history: `stack` lists ticked screenshot names, oldest first. Ticking
+-- one makes it the previewed shot; unticking falls back to the previous tick.
+-- Returns the new stack and the name to preview (nil = none).
+function M.update_preview_stack(stack, name, on)
+    local out = {}
+    for _, n in ipairs(stack or {}) do if n ~= name then out[#out + 1] = n end end
+    if on then out[#out + 1] = name end
+    return out, out[#out]
+end
+
+-- The tag choices: seed tags + every tag in the cached catalog (the same
+-- source as the Community tab's tag chips). Sorted, lowercase, unique.
+function M.tag_options(raw_catalog_json)
+    local manifest = require('dcs_sms_me.community_manifest')
+    local entries = {}
+    pcall(function()
+        local json = require('dcs_sms_me.vendor.json')
+        local m = manifest.parse(json.decode(raw_catalog_json))
+        entries = (m and m.entries) or {}
+    end)
+    return manifest.tag_options(entries)
 end
 
 -- ---- dxgui -----------------------------------------------------------------
@@ -167,8 +196,24 @@ local function ensure_tick()
     return ok
 end
 
+local function checked_tags()
+    local tags = {}
+    for _, t in ipairs(W.tag_boxes or {}) do
+        local on = false
+        pcall(function() on = t.check:getState() == true end)
+        if on then tags[#tags + 1] = t.tag end
+    end
+    return tags
+end
+
 local function on_submit()
     if W.busy then return end
+    -- Required fields first, before any file is read or anything is sent.
+    local _, ferr = share.validate_fields({
+        name = text_of(W.name), author = text_of(W.author),
+        description = text_of(W.desc), tags = checked_tags(),
+    })
+    if ferr then status(ferr, 'error'); return end
     local prefab = read_file(W.row.path)
     if not prefab then status('Cannot read ' .. tostring(W.row.path), 'error'); return end
 
@@ -192,7 +237,7 @@ local function on_submit()
         name        = text_of(W.name),
         author      = text_of(W.author),
         description = text_of(W.desc),
-        tags        = share.parse_tags(text_of(W.tags)),
+        tags        = checked_tags(),
         prefab      = prefab,
         prefab_name = (W.row.name or 'prefab') .. '.prefab',
         images      = images,
@@ -243,6 +288,41 @@ local function on_open_pr()
 end
 
 local LABEL_W, ROW_H, GAP = 90, 22, 8
+local TAG_COLS = 3
+local PREVIEW_H = 200
+
+-- Show `shot` ({name, path}) in the preview box, aspect-fitted; nil clears it.
+-- Falls back to a text note when the file can't be loaded or dxgui lacks
+-- SkinUtils (the preview is cosmetic: it never blocks submitting).
+local function show_preview(shot)
+    local pv, box = W.preview, W.preview_box
+    if not (pv and box) then return end
+    pcall(function() pv:setBounds(box.x, box.y, box.w, box.h) end)
+    pcall(function() pv:setText('') end)
+    try_skin(pv, 'staticSkin_ME')
+    if not shot then
+        pcall(function() pv:setText('Tick a screenshot to preview it.') end)
+        return
+    end
+    local ok = false
+    pcall(function()
+        if not (SkinUtils and SkinUtils.setStaticPicture and W.probe) then return end
+        W.probe:setSkin(SkinUtils.setStaticPicture(shot.path, W.probe:getSkin()))
+        local nw, nh = W.probe:calcSize()
+        nw, nh = tonumber(nw) or 0, tonumber(nh) or 0
+        local dw, dh = 0, 0
+        if image_fit then dw, dh = image_fit.fit(nw, nh, box.w, box.h) end
+        if dw <= 0 or dh <= 0 then return end
+        pv:setBounds(box.x + math.floor((box.w - dw) / 2), box.y + math.floor((box.h - dh) / 2), dw, dh)
+        local skin = SkinUtils.setStaticPicture(shot.path, pv:getSkin())
+        if SkinUtils.setStaticPictureSize then skin = SkinUtils.setStaticPictureSize(dw, dh, skin) end
+        pv:setSkin(skin)
+        ok = true
+    end)
+    if not ok then
+        pcall(function() pv:setText('Preview unavailable for ' .. tostring(shot.name)) end)
+    end
+end
 
 local function relayout(x, y, w, h)
     local function set(widget, bx, by, bw, bh)
@@ -253,13 +333,23 @@ local function relayout(x, y, w, h)
     set(W.name_lbl, x, cy, LABEL_W, ROW_H);   set(W.name, fx, cy, fw, ROW_H);   cy = cy + ROW_H + GAP
     set(W.author_lbl, x, cy, LABEL_W, ROW_H); set(W.author, fx, cy, fw, ROW_H); cy = cy + ROW_H + GAP
     set(W.desc_lbl, x, cy, LABEL_W, ROW_H);   set(W.desc, fx, cy, fw, 90);      cy = cy + 90 + GAP
-    set(W.tags_lbl, x, cy, LABEL_W, ROW_H);   set(W.tags, fx, cy, fw, ROW_H);   cy = cy + ROW_H + GAP
-    set(W.shots_lbl, x, cy, w, ROW_H);        cy = cy + ROW_H
-    for i, s in ipairs(W.shots or {}) do
-        -- Two columns of checkboxes.
-        local col, row = (i - 1) % 2, math.floor((i - 1) / 2)
-        set(s.check, x + col * math.floor(w / 2), cy + row * ROW_H, math.floor(w / 2) - 4, ROW_H)
+    set(W.tags_lbl, x, cy, LABEL_W, ROW_H)
+    -- Tag picker: a grid of checkboxes beside the label.
+    local tw = math.floor(fw / TAG_COLS)
+    for i, t in ipairs(W.tag_boxes or {}) do
+        local col, row = (i - 1) % TAG_COLS, math.floor((i - 1) / TAG_COLS)
+        set(t.check, fx + col * tw, cy + row * ROW_H, tw - 4, ROW_H)
     end
+    cy = cy + math.max(1, math.ceil(#(W.tag_boxes or {}) / TAG_COLS)) * ROW_H + GAP
+    set(W.shots_lbl, x, cy, w, ROW_H);        cy = cy + ROW_H
+    -- Screenshot checklist (one column) on the left, preview on the right.
+    local lw = math.floor(w * 0.5)
+    for i, s in ipairs(W.shots or {}) do
+        set(s.check, x, cy + (i - 1) * ROW_H, lw - 4, ROW_H)
+    end
+    W.preview_box = { x = x + lw, y = cy, w = w - lw, h = PREVIEW_H }
+    set(W.preview, x + lw, cy, w - lw, PREVIEW_H)
+    show_preview(W.shown_shot)
     local by = y + h - ROW_H
     set(W.key_lbl, x, by - ROW_H - GAP, w - 110, ROW_H)
     set(W.key_btn, x + w - 105, by - ROW_H - GAP, 105, ROW_H)
@@ -300,7 +390,7 @@ function M.open(row, parent)
     if not (Static and Button and EditBox) then return end
 
     local sms_window = require('dcs_sms_me.sms_window')
-    local mw, mh = 520, 520
+    local mw, mh = 560, 680
     local position
     pcall(function()
         local px, py, pw, ph = parent:getBounds()
@@ -334,9 +424,17 @@ function M.open(row, parent)
     raw:insertWidget(W.desc)
 
     W.tags_lbl = label(raw, 'Tags')
-    W.tags = EditBox.new(); try_skin(W.tags, 'editBoxSkin_ME')
-    pcall(function() if W.tags.setHintText then W.tags:setHintText('comma-separated, e.g. sam, fob') end end)
-    raw:insertWidget(W.tags)
+    W.tag_boxes = {}
+    if CheckBox then
+        local raw_catalog; pcall(function() raw_catalog = require('dcs_sms_me.community_cache').load() end)
+        for _, tag in ipairs(M.tag_options(raw_catalog)) do
+            local c = CheckBox.new('#' .. tag)
+            try_skin(c, 'checkBoxSkin_MENew')
+            pcall(function() c:setState(false) end)
+            raw:insertWidget(c)
+            W.tag_boxes[#W.tag_boxes + 1] = { tag = tag, check = c }
+        end
+    end
 
     local shot_dir = lfs.writedir() .. 'Screenshots\\'
     local recent = M.recent_screenshots(shot_dir, lfs, M.MAX_SCREENSHOTS)
@@ -350,9 +448,28 @@ function M.open(row, parent)
             try_skin(c, 'checkBoxSkin_MENew')
             pcall(function() c:setState(false) end)
             raw:insertWidget(c)
-            W.shots[#W.shots + 1] = { name = s.name, path = s.path, check = c }
+            local shot = { name = s.name, path = s.path, check = c }
+            W.shots[#W.shots + 1] = shot
+            -- Ticking a shot previews it; unticking falls back to the last
+            -- ticked one (or the empty hint).
+            pcall(function()
+                c:addChangeCallback(function(self)
+                    pcall(function()
+                        local on = self:getState() == true
+                        local top
+                        W.preview_stack, top = M.update_preview_stack(W.preview_stack, shot.name, on)
+                        W.shown_shot = nil
+                        for _, sh in ipairs(W.shots) do if sh.name == top then W.shown_shot = sh end end
+                        show_preview(W.shown_shot)
+                    end)
+                end)
+            end)
         end
     end
+    W.preview_stack, W.shown_shot = {}, nil
+    W.preview = Static.new(); try_skin(W.preview, 'staticSkin_ME')
+    raw:insertWidget(W.preview)
+    W.probe = Static.new()   -- never inserted: reads an image's native size only
 
     W.folder_btn = button(raw, 'Screenshots folder', function()
         pcall(function() lfs.mkdir(shot_dir) end)

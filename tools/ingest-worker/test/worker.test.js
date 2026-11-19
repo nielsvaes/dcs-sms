@@ -215,7 +215,10 @@ test('open PRs that are not submissions, or carry another hash, do not block', a
 test('validation failures return 400 / 413 and never touch GitHub', async () => {
   const cases = [
     [{ meta: null }, 400],
-    [{ meta: { name: 'x', author: '', description: 'd' } }, 400],
+    [{ meta: { name: 'x', author: '', description: 'd', tags: ['fob'] } }, 400],
+    [{ meta: { name: 'x', author: 'a', description: '', tags: ['fob'] } }, 400],
+    [{ meta: { name: 'x', author: 'a', description: 'd' } }, 400],
+    [{ meta: { name: 'x', author: 'a', description: 'd', tags: [] } }, 400],
     [{ prefab: null }, 400],
     [{ prefab: new Uint8Array([0xff, 0xfe, 0x00]) }, 400],
     [{ prefab: new Uint8Array(CAPS.prefabBytes + 1).fill(32) }, 413],

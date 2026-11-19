@@ -84,6 +84,22 @@ function M.all_tags(entries)
     return out
 end
 
+-- Tags offered by the Share dialog's picker even before the catalog has any
+-- (the worker accepts any tag; see docs/superpowers/specs). Seeded from the
+-- specs' examples; catalog tags are merged in by tag_options.
+M.SEED_TAGS = { 'ewr', 'fob', 'props', 'redfor', 'sam' }
+
+-- Seed tags plus every tag already in `entries`, lowercase, sorted, unique.
+function M.tag_options(entries)
+    local set = {}
+    for _, t in ipairs(M.SEED_TAGS) do set[t] = true end
+    for _, t in ipairs(M.all_tags(entries)) do set[t] = true end
+    local out = {}
+    for t in pairs(set) do out[#out + 1] = t end
+    table.sort(out)
+    return out
+end
+
 local function has_tag(entry, tag)
     for _, t in ipairs(entry.tags or {}) do if t == tag then return true end end
     return false

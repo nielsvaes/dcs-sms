@@ -93,11 +93,16 @@ export function parseMeta(text) {
   if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
     throw new SubmissionError(400, 'meta must be a JSON object');
   }
+  const name = requiredString(meta, 'name', CAPS.name);
+  const author = requiredString(meta, 'author', CAPS.author);
+  const description = requiredString(meta, 'description', CAPS.description);
+  const tags = cleanTags(meta.tags);
+  if (tags.length === 0) throw new SubmissionError(400, 'meta.tags needs at least one tag');
   return {
-    name: requiredString(meta, 'name', CAPS.name),
-    author: requiredString(meta, 'author', CAPS.author),
-    description: requiredString(meta, 'description', CAPS.description),
-    tags: cleanTags(meta.tags),
+    name,
+    author,
+    description,
+    tags,
     client: typeof meta.client === 'string' ? meta.client.slice(0, 64) : '',
   };
 }

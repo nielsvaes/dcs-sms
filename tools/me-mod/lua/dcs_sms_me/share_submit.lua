@@ -53,7 +53,7 @@ M.IMAGE_EXTS = { png = true, jpg = true, jpeg = true }
 -- Validate the form before building anything. `f` = { name, author,
 -- description, tags (list), prefab (bytes), images = { {name, bytes} } }.
 -- Returns true, or nil + a message fit for the status bar.
-function M.validate(f)
+function M.validate_fields(f)
     local function need(key, label, max)
         local v = trim(f[key])
         if v == '' then return nil, label .. ' is required.' end
@@ -64,10 +64,17 @@ function M.validate(f)
     ok, err = need('author', 'Author', M.CAPS.author);                     if not ok then return nil, err end
     ok, err = need('description', 'Description', M.CAPS.description);      if not ok then return nil, err end
     local tags = f.tags or {}
+    if #tags == 0 then return nil, 'At least one tag is required.' end
     if #tags > M.CAPS.tags then return nil, 'At most ' .. M.CAPS.tags .. ' tags.' end
     for _, t in ipairs(tags) do
         if #t > M.CAPS.tag then return nil, 'Tag "' .. t .. '" is too long.' end
     end
+    return true
+end
+
+function M.validate(f)
+    local ok, err = M.validate_fields(f)
+    if not ok then return nil, err end
     if type(f.prefab) ~= 'string' or f.prefab == '' then return nil, 'The prefab file is empty.' end
     if #f.prefab > M.CAPS.prefab_bytes then return nil, 'The prefab is larger than 2 MB.' end
     local images = f.images or {}

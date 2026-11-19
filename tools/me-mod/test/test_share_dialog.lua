@@ -55,6 +55,23 @@ check('save_author writes', dialog.save_author(root, '  Shuffle  ') == true)
 check('load_author trims', dialog.load_author(root) == 'Shuffle', dialog.load_author(root))
 os.remove(root .. 'share-author.txt')
 
+-- ---- preview history ----
+local st, top = dialog.update_preview_stack({}, 'a.png', true)
+st, top = dialog.update_preview_stack(st, 'b.png', true)
+check('ticking previews the newest tick', top == 'b.png' and #st == 2, top)
+st, top = dialog.update_preview_stack(st, 'b.png', false)
+check('unticking falls back to the previous tick', top == 'a.png' and #st == 1, top)
+st, top = dialog.update_preview_stack(st, 'a.png', false)
+check('unticking the last clears the preview', top == nil and #st == 0)
+
+-- ---- tag options (seed + cached catalog, de-duplicated, sorted) ----
+local opts = dialog.tag_options(nil)
+check('no catalog -> seed tags offered', #opts >= 1 and opts[1] == 'ewr', table.concat(opts, ','))
+opts = dialog.tag_options('{"schema":' .. require('dcs_sms_me.community_config').SCHEMA_VERSION .. ',"generated":"x","prefabs":[{"name":"P","author":"a","path":"p.prefab","tags":["Zulu","sam"]}]}')
+local seen = {}
+for _, t in ipairs(opts) do seen[t] = (seen[t] or 0) + 1 end
+check('catalog tags merged, lowercase, no duplicates', seen.zulu == 1 and seen.sam == 1, table.concat(opts, ','))
+
 -- ---- file-row menu: Share entry ----
 local function entry(row, hooks)
     for _, e in ipairs(cm._file_row_entries(row, hooks or {})) do

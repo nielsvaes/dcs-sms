@@ -561,7 +561,9 @@ Needs `community_config.SUBMIT_URL` pointing at a deployed ingest worker (`tools
 - [ ] Right-click one of your own prefabs → **Share to community...** is listed; on a prefab inside `Community/` (downloaded) it is absent.
 - [ ] The dialog opens centred over the Prefab Manager with Name prefilled; the Prefab Manager is disabled until the dialog closes.
 - [ ] Take two screenshots (PrtSc), reopen the dialog → both are listed newest-first; **Screenshots folder** opens Explorer there.
-- [ ] Submit with Author empty → "Author is required." in the footer; nothing is sent.
+- [ ] Tick a screenshot → its preview appears at the right of the list, scaled to fit with its aspect ratio; tick a second → the preview switches to it; untick it → the first returns; untick all → "Tick a screenshot to preview it." A screenshot DCS cannot load shows "Preview unavailable for <name>" and does not block Submit.
+- [ ] Tags are a checkbox grid (multi-select), showing the seed tags plus any tags in the cached catalog (the same ones as the Community tab chips); there is no free-text box.
+- [ ] Submit with Name, Author, Description or all tags empty → footer says "Name is required.", "Author is required.", "Description is required." or "At least one tag is required." (checked in that order); nothing is sent and no key is created.
 - [ ] Fill every field, tick one screenshot, **Submit** → footer counts up "Uploading… N%" then "Submitted for review"; the map stays pannable throughout; **Open PR** appears and opens the PR in the browser.
 - [ ] The PR adds `prefabs/<slug>.prefab`, `<slug>.meta.json` and `images/<slug>/1.<ext>`, is labelled `community-submission`, and its `validate` check passes.
 - [ ] Reopen the dialog → Author is remembered.
