@@ -84,19 +84,27 @@ function M.all_tags(entries)
     return out
 end
 
--- Tags offered by the Share dialog's picker even before the catalog has any
--- (the worker accepts any tag; see docs/superpowers/specs). Seeded from the
--- specs' examples; catalog tags are merged in by tag_options.
-M.SEED_TAGS = { 'ewr', 'fob', 'props', 'redfor', 'sam' }
+-- Tags offered by the Share dialog's picker: the community site's tag list
+-- (Andrew, 19 Nov 2026), in the site's order. Catalog tags not in this list
+-- are appended by tag_options.
+M.SEED_TAGS = {
+    'airbase', 'plane', 'helicopter', 'spawn-in-fixed-pos', 'sam-site', 'aaa',
+    'aircraft-carrier', 'infantry', 'ground-units', 'farp', 'fob', 'shorad',
+    'unarmed', 'cold-war', 'airforce', 'navy', 'contains-triggers', 'ww-ii',
+    'modern-day',
+}
 
--- Seed tags plus every tag already in `entries`, lowercase, sorted, unique.
+-- Site tags in site order, then any other catalog tags (lowercase, sorted), unique.
 function M.tag_options(entries)
-    local set = {}
-    for _, t in ipairs(M.SEED_TAGS) do set[t] = true end
-    for _, t in ipairs(M.all_tags(entries)) do set[t] = true end
-    local out = {}
-    for t in pairs(set) do out[#out + 1] = t end
-    table.sort(out)
+    local out, seen, extra = {}, {}, {}
+    for _, t in ipairs(M.SEED_TAGS) do
+        if not seen[t] then seen[t] = true; out[#out + 1] = t end
+    end
+    for _, t in ipairs(M.all_tags(entries)) do
+        if not seen[t] then seen[t] = true; extra[#extra + 1] = t end
+    end
+    table.sort(extra)
+    for _, t in ipairs(extra) do out[#out + 1] = t end
     return out
 end
 

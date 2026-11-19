@@ -390,7 +390,7 @@ function M.open(row, parent)
     if not (Static and Button and EditBox) then return end
 
     local sms_window = require('dcs_sms_me.sms_window')
-    local mw, mh = 560, 680
+    local mw, mh = 560, 800  -- tall enough for 7 rows of site tags
     local position
     pcall(function()
         local px, py, pw, ph = parent:getBounds()
