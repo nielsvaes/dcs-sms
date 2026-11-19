@@ -119,6 +119,16 @@ This is the first tag after a long quiet period — `sms.version` had been froze
 ### [Unreleased]
 
 **Added**
+- **Airfield coalition by nation.** Mass Edit, airbase scope, has a new
+  **Coalition by nation** form: one row per nation on the current terrain
+  (e.g. "Russia (12)") with a Red / Blue / Neutral / Unchanged choice that
+  defaults to the nation's coalition in the mission. **Apply** sets every
+  airfield of each chosen nation in one undo step; **Use mission coalitions**
+  resets the rows. Airfields are grouped by `dcs_sms_me/airbase_nations.lua`
+  (all 15 terrains, DCS country names, disputed fields under the de facto
+  controller and flagged). Airfields the table does not know are never
+  touched. CLI: `dcs-sms me airbase nations` and
+  `dcs-sms me airbase set-coalition-by-nation --set Russia=red --set Georgia=blue`.
 - **Share to community from the Prefab Manager.** Right-click one of your own
   prefabs → **Share to community...** opens a form (name, author, description,
   tags, and a checklist of your newest DCS screenshots). Submit uploads it to

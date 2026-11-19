@@ -83,8 +83,8 @@ do
     -- unlimited aircraft/fuel/munitions). Export/Import warehouse still
     -- covers warehouse mutation via saved presets.
     local list = forms.forms_for('airbase')
-    check('airbase: 2 forms', #list == 2, 'got ' .. tostring(#list))
-    local expected = { 'Set coalition', 'Export / Import warehouse' }
+    check('airbase: 3 forms', #list == 3, 'got ' .. tostring(#list))
+    local expected = { 'Set coalition', 'Coalition by nation', 'Export / Import warehouse' }
     for i, _ in ipairs(expected) do
         check('airbase: form[' .. i .. '].scope = airbase',
               list[i] and list[i].scope == 'airbase')

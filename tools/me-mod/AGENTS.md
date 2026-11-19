@@ -56,7 +56,7 @@ The full set of nouns and verbs (see [`../../docs/cli/`](../../docs/cli/) for fl
 | **`trigger`** | `list`, `get`, `list-predicates`, `describe-predicate`, `create`, `remove`, `set-name`, `set-eventlist`, `add-condition`, `remove-condition`, `add-action`, `remove-action`, `reorder`, `reorder-condition`, `reorder-action` |
 | **`route`** | `list`, `get`, `clear` |
 | **`waypoint`** | `add`, `insert`, `remove`, `get`, `set-pos`, `set-alt`, `set-speed`, `set-speed-locked`, `set-eta`, `set-eta-locked`, `set-type`, `set-action`, `set-mode`, `set-name`, `set-formation`, `link-airbase`, `add-task`, `remove-task`, `clear-tasks`, `add-enroute-task`, `remove-enroute-task`, `clear-enroute-tasks`, `list-tasks`, `describe-task` |
-| **`airbase`** | `list`, `get`, `set-coalition` |
+| **`airbase`** | `list`, `get`, `set-coalition`, `set-coalition-by-nation`, `nations` |
 | **`resources`** | `get`, `set` |
 | **`camera`** | `get`, `focus` |
 | **`coords`** | `to-geo`, `to-local`, `magvar` |
@@ -377,7 +377,8 @@ Layout:
 | `dcs_sms_me/verbs/trigger_verbs.lua` | All `trigger_*` verbs plus the `_trigger_*` predicate-cache, descriptor-walking, and reorder helpers — fully self-contained. |
 | `dcs_sms_me/verbs/route_verbs.lua` | All `route_*`, `waypoint_*` verbs, plus the route-block locals: mode tables (`CATEGORY_DEFAULTS`, `WAYPOINT_TYPES/ACTIONS/MODES`, `AIRFIELD_TYPES`, `TYPE_CANONICAL_ACTION`, `ACTION_CANONICAL_TYPE`), the waypoint-mode helpers (`wp_type_action` reads the flat pair, `normalize_wp_type` resolves it through ED's converter, `apply_wp_mode` writes both halves, `flatten_wp` renders one for the wire), and the ME-state guards (`ensure_map_objects`, `ensure_route_spans`, `rebuild_route_spans`, `remove_waypoint_native`, `refresh_route_panel`, `find_route`, `find_waypoint`). Also home to `unit_set_parking` — it depends on `AIRFIELD_TYPES`, `ensure_map_objects`, and `refresh_route_panel`, so it's co-located with those rather than threading them through `verb_helpers.lua`. |
 | `dcs_sms_me/verbs/camera_verbs.lua` | `camera_focus`, `camera_get` + the local airdrome-by-name resolver. |
-| `dcs_sms_me/verbs/airbase_verbs.lua` | `airbase_list`, `airbase_get`, `airbase_set_coalition` + the local airdrome lookup and `_airbase_freqs/stands/runways` helpers. |
+| `dcs_sms_me/verbs/airbase_verbs.lua` | `airbase_list`, `airbase_get`, `airbase_set_coalition`, `airbase_nations`, `airbase_set_coalition_by_nation` (one undo slot, kind `airbase.set_coalition_by_nation`) + the local airdrome lookup and `_airbase_freqs/stands/runways` helpers. |
+| `dcs_sms_me/airbase_nations.lua` | Pure data: airfield name -> DCS country per terrain (`data`, `lookup`, `normalize`, `canonical_terrain`, terrain aliases). Disputed fields use the de facto controller with `disputed`/`note`; uncertain names carry `unconfirmed`. Checked by `test_airbase_nations_data.lua` against `test/fixtures/airbase_names_moose.lua`. Mass Edit form: `mass_edit_forms/set_coalition_by_nation_airbase.lua`. |
 | `dcs_sms_me/verbs/resources_verbs.lua` | `resources_get`, `resources_set` + warehouse-ops glue (`_resources_resolve_target`, `_resources_zero_*`, `_resolve_unit_id`). |
 
 Conventions inside each noun file:

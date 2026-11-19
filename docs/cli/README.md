@@ -31,7 +31,9 @@ Every command on the dcs-sms CLI, grouped by namespace.
 |---|---|
 | [`me airbase get`](me-airbase-get.md) | get an airbase's full info — metadata, frequencies, parking stands, runways |
 | [`me airbase list`](me-airbase-list.md) | list airbases on the current theatre (name, position, coalition) |
+| [`me airbase nations`](me-airbase-nations.md) | group the terrain's airfields by nation, with each nation's mission coalition |
 | [`me airbase set-coalition`](me-airbase-set-coalition.md) | set an airbase's coalition (red, blue, neutral) and refresh the map display |
+| [`me airbase set-coalition-by-nation`](me-airbase-set-coalition-by-nation.md) | set every airfield of a nation to red, blue or neutral (one undo for the batch) |
 
 ## me camera
 

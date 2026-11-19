@@ -19,6 +19,7 @@ local set_country             = require('dcs_sms_me.mass_edit_forms.set_country'
 local toggle_group_flags      = require('dcs_sms_me.mass_edit_forms.toggle_group_flags')
 local set_coalition_airbase             = require('dcs_sms_me.mass_edit_forms.set_coalition_airbase')
 local export_import_warehouse_airbase   = require('dcs_sms_me.mass_edit_forms.export_import_warehouse_airbase')
+local set_coalition_by_nation_airbase  = require('dcs_sms_me.mass_edit_forms.set_coalition_by_nation_airbase')
 local toggle_static_flags               = require('dcs_sms_me.mass_edit_forms.toggle_static_flags')
 local set_heading_static                = require('dcs_sms_me.mass_edit_forms.set_heading_static')
 
@@ -88,6 +89,7 @@ M.by_scope = {
     drawing  = {},
     airbase  = {
         set_coalition_airbase,
+        set_coalition_by_nation_airbase,
         export_import_warehouse_airbase,
     },
 }

@@ -1071,6 +1071,17 @@ local function relayout(w, h)
 end
 M._relayout = relayout
 
+-- Public hook for forms whose height changes while shown (e.g. the
+-- coalition-by-nation form after "Use mission coalitions").
+function M.request_relayout()
+    pcall(function()
+        if W.sms_window and W.sms_window:raw() then
+            local cw, ch = W.sms_window:raw():getSize()
+            relayout(cw, ch)
+        end
+    end)
+end
+
 -- ---------------------------------------------------------------------------
 -- Window construction
 -- ---------------------------------------------------------------------------
