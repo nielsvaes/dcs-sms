@@ -179,5 +179,24 @@ check('cancel during upload closes the socket', t.closed and j.state == 'idle')
 r = share.interpret({ status = 401, body = '{"error":"your computer clock is off"}' })
 check('401 carries the worker reason', not r.ok and r.message:find('clock', 1, true), r.message)
 
+-- ---- content hashes in the signed meta (security review E) ----
+do
+    local sha256 = require('dcs_sms_me.sha256')
+    local json = require('dcs_sms_me.vendor.json')
+    local m = json.decode(share.build_meta(form()))
+    check('meta: prefab_sha256 is the SHA-256 of the prefab', m.prefab_sha256 == sha256.hex(PREFAB), m.prefab_sha256)
+    check('meta: prefab_sha256 is 64 lowercase hex', type(m.prefab_sha256) == 'string'
+        and m.prefab_sha256:match('^' .. string.rep('[0-9a-f]', 64) .. '$') ~= nil, m.prefab_sha256)
+    check('meta: one image hash per image, in order', type(m.image_sha256) == 'table'
+        and #m.image_sha256 == 1 and m.image_sha256[1] == sha256.hex(PNG), tostring(m.image_sha256))
+    local m2 = json.decode(share.build_meta(form({ prefab = PREFAB .. ' ' })))
+    check('meta: a changed prefab changes the signed hash', m2.prefab_sha256 ~= m.prefab_sha256)
+    local m3 = json.decode(share.build_meta(form({ images = {} })))
+    check('meta: no images gives an empty hash list', type(m3.image_sha256) == 'table' and #m3.image_sha256 == 0)
+    local ticks = 0
+    share.build_meta(form({ prefab = string.rep('x', 20000) }), function() ticks = ticks + 1 end)
+    check('meta: hashing calls tick so the editor keeps drawing', ticks > 0, ticks)
+end
+
 if failures > 0 then os.exit(1) end
 print('All share_submit tests passed.')

@@ -67,7 +67,7 @@ check('new_seed spans several resumes', resumes > 8, resumes)
 
 -- ---- fingerprint ----
 local fp = identity.fingerprint(id.pub)
-check('fingerprint format', fp:match('^sms:%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x$') ~= nil, fp)
+check('fingerprint format', fp:match('^sms:' .. string.rep('%x', 32) .. '$') ~= nil, fp)
 
 -- ---- signed message + headers ----
 check('message format', identity.message('PUB', 1790000000, 'abc', '{"a":1}')

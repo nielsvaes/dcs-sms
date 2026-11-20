@@ -29,6 +29,7 @@ local lfs   = require('lfs')
 local paths = require('dcs_sms_me.paths')
 local share = require('dcs_sms_me.share_submit')
 local identity = require('dcs_sms_me.share_identity')
+local guard = require('dcs_sms_me.shell_guard')
 
 local M = {}
 local W = {}   -- single dialog instance
@@ -281,9 +282,9 @@ end
 
 local function on_open_pr()
     if not W.pr_url then return end
-    -- The URL comes from our worker, but it still goes to a shell: only allow
-    -- plain https URLs with no quoting characters.
-    if not W.pr_url:match('^https://[%w%.%-_/:%%]+$') then return end
+    -- The URL comes from our worker, but it still goes to cmd.exe: only a
+    -- plain GitHub pull-request link is allowed (shell_guard.pr_url_ok).
+    if not guard.pr_url_ok(W.pr_url) then return end
     os.execute('start "" "' .. W.pr_url .. '"')
 end
 
@@ -473,15 +474,17 @@ function M.open(row, parent)
 
     W.folder_btn = button(raw, 'Screenshots folder', function()
         pcall(function() lfs.mkdir(shot_dir) end)
-        os.execute('explorer "' .. shot_dir .. '"')
+        local q = guard.quote_path(shot_dir)
+        if q then os.execute('explorer ' .. q) end
     end)
     W.key_lbl = label(raw, '')
     W.key_btn = button(raw, 'Show key file', function()
         local path = paths.ROOT .. identity.FILE
         local f = io.open(path, 'rb')
-        if f then
-            f:close()
-            os.execute('explorer /select,"' .. path .. '"')
+        local q = guard.quote_path(path)
+        if f then f:close() end
+        if f and q then
+            os.execute('explorer /select,' .. q)
         else
             status('No key yet — it is created on your first submission.', 'info')
         end

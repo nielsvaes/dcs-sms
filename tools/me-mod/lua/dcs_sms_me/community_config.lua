@@ -37,6 +37,20 @@ function M.is_community_path(rel)
     return lc == c or lc:sub(1, #c + 1) == c .. '/'
 end
 
+-- A repo-relative path from index.json or a sidecar is only used if it is a
+-- plain relative path: no spaces, CR/LF or other control characters (they
+-- would reach the HTTP request line), no '..' segments, no backslashes, no
+-- leading '/', and no scheme or query characters.
+function M.safe_rel_path(p)
+    if type(p) ~= 'string' or p == '' or #p > 512 then return false end
+    if p:find('[%s%c\\%%?#:]') then return false end
+    if p:sub(1, 1) == '/' then return false end
+    for seg in (p .. '/'):gmatch('([^/]*)/') do
+        if seg == '..' or seg == '.' then return false end
+    end
+    return true
+end
+
 function M.manifest_url() return M.RAW_BASE .. M.MANIFEST_PATH end
 function M.file_url(rel_path) return M.RAW_BASE .. tostring(rel_path or '') end
 

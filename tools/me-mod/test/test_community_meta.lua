@@ -23,5 +23,12 @@ check('reject non-table', bad == nil)
 local bad2 = cmeta.parse({ images = 'nope' })  -- images not a table
 check('non-table images -> empty list', bad2 ~= nil and #bad2.images == 0)
 
+-- Unsafe image paths (would reach the HTTP request line) are dropped.
+local evil = cmeta.parse({ images = { '1/1.png', '1/2.png\r\nHost: x', '1/a b.png', '../../x.png',
+    '1/../../x.png', '/abs.png', '1\\2.png', 'https://evil/x.png', '1/%2e%2e/x.png', '1/ok.png' } })
+check('unsafe image paths dropped', evil and #evil.images == 2
+      and evil.images[1] == '1/1.png' and evil.images[2] == '1/ok.png',
+      evil and table.concat(evil.images, ','))
+
 if failures > 0 then os.exit(1) end
 print('All community_meta tests passed.')

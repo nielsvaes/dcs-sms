@@ -56,7 +56,41 @@ local function parse_url(url)
     local h, p = host:match('^(.-):(%d+)$')
     if h then host, port = h, tonumber(p) end
     if rest == '' then rest = '/' end
+    -- Host and path go into the request line and Host header: no spaces or
+    -- control characters (CR/LF would inject headers), no '..' segments.
+    if host:find('[%s%c]') or rest:find('[%s%c]') then return nil end
+    if not host:match('^[%w%-%.]+$') then return nil end
+    if rest:find('/%.%./') or rest:find('/%.%.$') or rest:find('/%.%.[?#]') then return nil end
     return host, port, rest
+end
+M.parse_url = parse_url
+
+-- Responses bigger than this are dropped. The worker caps an upload at 24 MB,
+-- so no catalog file (index.json, prefab, sidecar, screenshot) is legitimately
+-- larger; 32 MB leaves headroom for HTTP headers and catalog growth while
+-- stopping a hostile or broken server from filling the ME's memory.
+M.MAX_RESPONSE = 32 * 1024 * 1024
+
+-- TLS settings for ssl.wrap. LuaSec 1.x maps protocol 'tlsv1_2' to exactly
+-- TLS 1.2 (min = max), which would refuse TLS 1.3, and it has no separate
+-- "minimum version" parameter. So we use 'any' and switch off everything
+-- below TLS 1.2 with the no_* options. An option the loaded LuaSec build does
+-- not list in ssl.config.options is left out (ssl.wrap rejects unknown names).
+local OLD_PROTOCOLS = { 'no_sslv2', 'no_sslv3', 'no_tlsv1', 'no_tlsv1_1' }
+function M.tls_params(mod, cafile)
+    local known = type(mod) == 'table' and type(mod.config) == 'table'
+        and type(mod.config.options) == 'table' and mod.config.options or nil
+    local options = { 'all' }
+    for _, o in ipairs(OLD_PROTOCOLS) do
+        if not known or known[o] ~= nil then options[#options + 1] = o end
+    end
+    return {
+        mode     = 'client',
+        protocol = 'any',
+        cafile   = cafile,
+        verify   = 'peer',
+        options  = options,
+    }
 end
 
 -- Split the raw HTTP response into status code + body (strip headers at the
@@ -101,7 +135,7 @@ local function open(url, build, finish, max_polls)
     end
     local host, port, path = parse_url(url)
     if not host then
-        return { poll = function() return 'error', 'not an https URL: ' .. tostring(url) end }
+        return { poll = function() return 'error', 'not a safe https URL: ' .. tostring(url):gsub('%c', '?') end }
     end
 
     local stage    = 'connect'   -- connect → wrap → handshake → send → recv → done
@@ -109,6 +143,7 @@ local function open(url, build, finish, max_polls)
     local request  = build(host, path)
     local sent     = 0
     local chunks   = {}
+    local received = 0
     local polls    = 0
 
     local function cleanup()
@@ -151,13 +186,7 @@ local function open(url, build, finish, max_polls)
                 end)
                 return 'error', 'CA bundle missing (dcs-sms\\lib\\cacert.pem) — re-run "dcs-sms install-me-mod"'
             end
-            local c, e = mod.wrap(sock, {
-                mode     = 'client',
-                protocol = 'any',
-                cafile   = cafile,
-                verify   = 'peer',
-                options  = 'all',
-            })
+            local c, e = mod.wrap(sock, M.tls_params(mod, cafile))
             if not c then
                 local msg = tostring(e)
                 -- resolve() just opened that file, so a "(null)" here means
@@ -203,8 +232,13 @@ local function open(url, build, finish, max_polls)
             -- wantread/wantwrite/timeout (would block → yield); or `closed` with
             -- the final partial (HTTP/1.0 Connection: close → body complete).
             local data, e, partial = conn:receive(RECV_CHUNK)
-            if data and #data > 0 then chunks[#chunks + 1] = data end
-            if partial and #partial > 0 then chunks[#chunks + 1] = partial end
+            if data and #data > 0 then chunks[#chunks + 1] = data; received = received + #data end
+            if partial and #partial > 0 then chunks[#chunks + 1] = partial; received = received + #partial end
+            if received > M.MAX_RESPONSE then
+                cleanup()
+                chunks = {}
+                return 'error', 'response larger than ' .. (M.MAX_RESPONSE / 1048576) .. ' MB'
+            end
             if e == 'closed' then
                 cleanup()
                 return finish(split_response(table.concat(chunks)))

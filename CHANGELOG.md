@@ -116,7 +116,7 @@ This is the first tag after a long quiet period — `sms.version` had been froze
 
 ## ME-mod
 
-### [Unreleased]
+### [0.29.1] — 2026-11-20
 
 **Added**
 - **Airfield coalition by nation.** Mass Edit, airbase scope, has a new
@@ -146,6 +146,25 @@ This is the first tag after a long quiet period — `sms.version` had been froze
 - The HTTPS transport no longer re-sends bytes after a partial write that
   would block. Harmless for the Community tab's short GET requests; it would
   have corrupted multi-megabyte uploads.
+
+**Security**
+- Upload signatures now cover the content: the signed metadata carries the
+  SHA-256 of the prefab and of each screenshot, and the worker rejects a
+  mismatch. Key fingerprints grow from 16 to 32 hex characters. Clients older
+  than 0.29.1 are refused by the updated worker.
+- The worker rejects requests with no Content-Length or any Transfer-Encoding,
+  and malformed signature headers, before reading the body. It escapes user
+  text in the pull request body, neutralises @mentions, and enforces a global
+  pull-request-per-hour cap (`LIMIT_GLOBAL_PR_HOUR`, default 100) as well as
+  the per-IP limit.
+- Every string the ME mod passes to the Windows shell (PR links, Explorer
+  folders, the clipboard fallback) goes through a new guard
+  (`shell_guard.lua`). PR links must be exact GitHub pull request URLs; paths
+  must be absolute and free of quotes, `%` and control characters.
+- The HTTPS transport refuses SSL 2/3 and TLS 1.0/1.1, drops responses over
+  32 MB, and rejects URLs with spaces, control characters or `..` segments.
+  Catalog paths from `index.json` and sidecars that are not plain relative
+  paths are skipped.
 
 ### [0.28.0] — 2026-09-15
 

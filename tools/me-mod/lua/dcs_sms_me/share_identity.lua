@@ -14,9 +14,15 @@
 -- heap addresses, GC state, environment and file timestamps. That is plenty
 -- for a continuity identity whose worst-case compromise is "someone can update
 -- your catalog entries pending a manual review", and not a claim of
--- key-generation-grade randomness.
+-- key-generation-grade randomness. No OS RNG is reachable without shipping a
+-- new binary (DCS Lua has no CryptGenRandom/BCrypt binding, LuaSec has no
+-- RAND, and Windows has no /dev/urandom), so none is mixed in.
 --
---   M.fingerprint(pub)                -> 'sms:' .. 16 hex chars
+-- NOT A SECURITY BOUNDARY: the key is a free, self-made continuity handle.
+-- Anyone can make another, so per-key limits and bans on the worker are
+-- advisory. Nothing may treat a key as an identity or an authorisation.
+--
+--   M.fingerprint(pub)                -> 'sms:' .. 32 hex chars (128 bits)
 --   M.load(root)                      -> id | nil, err      (id = {seed, pub})
 --   M.create(root, tick)              -> id | nil, err      (generates + saves)
 --   M.new_seed(extra, tick)           -> 32-byte seed
@@ -38,7 +44,7 @@ local function hex(s)
 end
 
 function M.fingerprint(pub)
-    return 'sms:' .. hex(sha512.digest(pub)):sub(1, 16)
+    return 'sms:' .. hex(sha512.digest(pub)):sub(1, 32)
 end
 
 -- ---- entropy ---------------------------------------------------------------

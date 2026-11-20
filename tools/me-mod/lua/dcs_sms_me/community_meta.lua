@@ -3,6 +3,7 @@
 -- carry it), so the Community tab fetches this on selection to learn what
 -- images to show. Defensive like community_manifest: never throws, ignores
 -- unknown fields, returns clean data.
+local cfg = require('dcs_sms_me.community_config')
 local M = {}
 
 local function as_string(v) return (type(v) == 'string') and v or '' end
@@ -16,7 +17,7 @@ function M.parse(decoded)
     if type(decoded.images) == 'table' then
         for _, v in ipairs(decoded.images) do
             local s = as_string(v)
-            if s ~= '' then images[#images + 1] = s end
+            if s ~= '' and cfg.safe_rel_path(s) then images[#images + 1] = s end
         end
     end
     return { images = images }

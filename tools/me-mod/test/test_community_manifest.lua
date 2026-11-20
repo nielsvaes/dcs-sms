@@ -63,5 +63,19 @@ check('sort name asc', by_name[1].name == 'CAP pair')
 local by_new = cm.sort({ unpack(m.entries) }, 'newest')
 check('sort newest', by_new[1].date == '2026-06-05')
 
+-- Entries with unsafe paths (CR/LF, spaces, '..') are skipped, not fetched.
+local evil = cm.parse({ schema = 1, prefabs = {
+    { name = 'ok',    path = 'prefabs/ok.prefab' },
+    { name = 'crlf',  path = 'prefabs/a.prefab\r\nX-Evil: 1' },
+    { name = 'lf',    path = 'prefabs/a\n.prefab' },
+    { name = 'space', path = 'prefabs/a b.prefab' },
+    { name = 'dots',  path = '../secret.prefab' },
+    { name = 'dots2', path = 'prefabs/../../x.prefab' },
+    { name = 'abs',   path = '/prefabs/x.prefab' },
+    { name = 'url',   path = 'https://evil.example/x.prefab' },
+} })
+check('unsafe manifest paths skipped', evil and #evil.entries == 1 and evil.entries[1].name == 'ok',
+      evil and #evil.entries)
+
 if failures > 0 then os.exit(1) end
 print('All community_manifest tests passed.')

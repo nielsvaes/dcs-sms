@@ -40,5 +40,14 @@ check('image_url joins raw base + images/ + rel',
       cfg.image_url('123/1.png') == cfg.RAW_BASE .. 'images/123/1.png',
       cfg.image_url('123/1.png'))
 
+-- safe_rel_path: only plain relative repo paths.
+check('safe_rel_path ok', cfg.safe_rel_path('prefabs/sub/a-b_c.v2.prefab'))
+check('safe_rel_path ok (image)', cfg.safe_rel_path('123/1.png'))
+for _, bad in ipairs({ '', 'a\rb', 'a\nb', 'a b', 'a\tb', '../x', 'a/../x', 'a/..', './x', 'a/./x',
+    '/x', 'a\\b', 'a%0d', 'a?x', 'a#x', 'C:x', 'https://e/x', string.rep('a', 600) }) do
+    check('safe_rel_path rejects ' .. string.format('%q', bad):sub(1, 40), not cfg.safe_rel_path(bad))
+end
+check('safe_rel_path rejects non-string', not cfg.safe_rel_path(nil) and not cfg.safe_rel_path(5))
+
 if failures > 0 then os.exit(1) end
 print('All community_config tests passed.')

@@ -152,13 +152,22 @@ end
 -- pass a fixed one). Returns body, content_type.
 -- The `meta` part's JSON. Built once per submission: these exact bytes are
 -- both signed (share_identity) and sent, and the worker verifies against them.
-function M.build_meta(f)
+-- The meta carries the SHA-256 of the prefab and of each image (lowercase hex,
+-- image order as sent). It is the signed part, so the signature covers the
+-- files too; the worker refuses bytes that don't match. Hashing is pure Lua
+-- (~5 s/MB): pass `tick` from a coroutine so the editor keeps drawing.
+function M.build_meta(f, tick)
+    local sha256 = require('dcs_sms_me.sha256')
+    local image_sha = {}
+    for i, img in ipairs(f.images or {}) do image_sha[i] = sha256.hex(img.bytes, tick) end
     return M.json_encode({
-        name        = trim(f.name),
-        author      = trim(f.author),
-        description = trim(f.description),
-        tags        = f.tags or {},
-        client      = f.client or '',
+        name          = trim(f.name),
+        author        = trim(f.author),
+        description   = trim(f.description),
+        tags          = f.tags or {},
+        client        = f.client or '',
+        prefab_sha256 = sha256.hex(f.prefab or '', tick),
+        image_sha256  = image_sha,
     })
 end
 
@@ -278,7 +287,7 @@ function Job:start(f)
         local id, ierr = self.identity(tick)
         if not id then error('submitter key: ' .. tostring(ierr), 0) end
         self.fingerprint = identity_mod.fingerprint(id.pub)
-        local meta = M.build_meta(f)
+        local meta = M.build_meta(f, tick)
         local headers = identity_mod.sign_headers(id, meta, self.now(), tick)
         local body, ctype = M.build_multipart(f, nil, meta)
         headers['Content-Type'] = ctype

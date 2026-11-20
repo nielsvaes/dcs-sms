@@ -64,8 +64,9 @@ function M.parse(decoded)
     for _, raw in ipairs(decoded.prefabs) do
         if type(raw) == 'table' then
             local e = normalize_entry(raw)
-            -- Skip entries that can't be downloaded.
-            if e.name ~= '' and e.path ~= '' then
+            -- Skip entries that can't be downloaded, or whose path is unsafe
+            -- (CR/LF, spaces, '..'; see community_config.safe_rel_path).
+            if e.name ~= '' and e.path ~= '' and cfg.safe_rel_path(e.path) then
                 entries[#entries + 1] = e
             end
         end

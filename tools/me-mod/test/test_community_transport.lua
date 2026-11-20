@@ -254,5 +254,50 @@ local _, resp429, err429 = drive(transport.post(nil, 'https://ingest.example/v1/
 check('POST 429 returned as done, not error', err429 == nil and resp429 and resp429.status == 429
       and resp429.body == '{"error":"slow down"}', err429)
 
+-- ---- Security (finding G): URL shape, TLS floor, response cap -------------
+for _, bad in ipairs({
+    'https://raw.githubusercontent.com/o/r/main/a\r\nHost: evil',
+    'https://raw.githubusercontent.com/o/r/main/a\nb',
+    'https://raw.githubusercontent.com/o/r/main/a b.json',
+    'https://raw.githubusercontent.com/o/r/main/../../x',
+    'https://raw.github usercontent.com/o',
+    'https://evil.example\r\n/x',
+    'http://raw.githubusercontent.com/o/r/main/index.json',
+}) do
+    local tag = string.format('%q', bad):sub(1, 60)
+    check('parse_url rejects ' .. tag, transport.parse_url(bad) == nil)
+    captured = {}
+    local _, b, e = drive(transport.request(nil, bad))
+    check('request errors on ' .. tag, b == nil and type(e) == 'string' and not e:find('[\r\n]'), e)
+    check('nothing sent for ' .. tag, captured.wire == nil)
+end
+check('parse_url accepts a normal raw URL',
+      transport.parse_url('https://raw.githubusercontent.com/o/r/main/prefabs/a-b_c.prefab') ~= nil)
+
+local function has(list, v) for _, x in ipairs(list or {}) do if x == v then return true end end return false end
+local tp = transport.tls_params({}, 'C:/ca.pem')
+check('tls: protocol any (allows TLS 1.3)', tp.protocol == 'any', tp.protocol)
+check('tls: verify peer', tp.verify == 'peer')
+for _, o in ipairs({ 'no_sslv2', 'no_sslv3', 'no_tlsv1', 'no_tlsv1_1' }) do
+    check('tls: option ' .. o .. ' set when config absent', has(tp.options, o))
+end
+local tp2 = transport.tls_params({ config = { options = { all = 1, no_sslv3 = 1, no_tlsv1 = 1, no_tlsv1_1 = 1 } } }, 'x')
+check('tls: option unknown to LuaSec left out', not has(tp2.options, 'no_sslv2'))
+check('tls: known options kept', has(tp2.options, 'no_tlsv1') and has(tp2.options, 'no_tlsv1_1'))
+scenario = { chunk = 'HTTP/1.0 200 OK\r\n\r\nX', part1 = 'Y', part2 = 'Z' }
+captured = {}
+drive(transport.request(nil, 'https://raw.githubusercontent.com/o/r/main/index.json'))
+check('tls: wrap gets no_tlsv1_1', captured.wrap_params and has(captured.wrap_params.options, 'no_tlsv1_1'))
+check('tls: wrap protocol is any', captured.wrap_params and captured.wrap_params.protocol == 'any')
+
+check('response cap is 32 MB', transport.MAX_RESPONSE == 32 * 1024 * 1024)
+local saved_max = transport.MAX_RESPONSE
+transport.MAX_RESPONSE = 40
+scenario = { chunk = 'HTTP/1.0 200 OK\r\n\r\n' .. string.rep('A', 30), part1 = string.rep('B', 30), part2 = 'C' }
+captured = {}
+local _, bcap, ecap = drive(transport.request(nil, 'https://raw.githubusercontent.com/o/r/main/index.json'))
+transport.MAX_RESPONSE = saved_max
+check('oversize response is an error', bcap == nil and type(ecap) == 'string' and ecap:find('larger than') ~= nil, ecap)
+
 if failures > 0 then os.exit(1) end
 print('All community_transport tests passed.')

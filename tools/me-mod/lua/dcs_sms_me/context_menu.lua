@@ -16,6 +16,7 @@ local MenuItem;          do local ok, m = pcall(require, 'MenuItem');          i
 local MenuSeparatorItem; do local ok, m = pcall(require, 'MenuSeparatorItem'); if ok then MenuSeparatorItem = m end end
 local paths_mod;         do local ok, m = pcall(require, 'dcs_sms_me.paths');  if ok then paths_mod = m end end
 local cfg;               do local ok, m = pcall(require, 'dcs_sms_me.community_config'); if ok then cfg = m end end
+local guard;             do local ok, m = pcall(require, 'dcs_sms_me.shell_guard'); if ok then guard = m end end
 
 local M = {}
 
@@ -60,6 +61,9 @@ local function resolve_clipboard()
         local tmpdir = os.getenv('TEMP') or os.getenv('TMP') or '.'
         local tmpname = string.format('%s\\dcs_sms_clip_%d_%d.tmp',
             tmpdir, os.time(), math.random(1, 1e9))
+        -- TEMP is user-controlled and the name goes to cmd.exe.
+        local qtmp = guard and guard.quote_path(tmpname)
+        if not qtmp then return false end
         local f, err = io.open(tmpname, 'wb')
         if not f then
             if log and log.write then
@@ -70,7 +74,7 @@ local function resolve_clipboard()
         end
         f:write(s)
         f:close()
-        local rc = os.execute('cmd /c clip < "' .. tmpname .. '"')
+        local rc = os.execute('cmd /c clip < ' .. qtmp)
         os.remove(tmpname)
         return rc == 0 or rc == true
     end
@@ -259,7 +263,8 @@ function M._file_row_entries(row, hooks)
             label = 'Show in Explorer',
             visible = true,
             on_click = function()
-                os.execute('explorer /select,"' .. tostring(row.path) .. '"')
+                local q = guard and guard.quote_path(row.path)
+                if q then os.execute('explorer /select,' .. q) end
             end,
         },
     }
@@ -333,7 +338,8 @@ function M._tree_node_entries(node, hooks)
             on_click = function()
                 if not paths_mod or not paths_mod.folder_to_abs then return end
                 local abs = paths_mod.folder_to_abs(node.path or '')
-                os.execute('explorer "' .. tostring(abs) .. '"')
+                local q = guard and guard.quote_path(abs)
+                if q then os.execute('explorer ' .. q) end
             end,
         },
     }
