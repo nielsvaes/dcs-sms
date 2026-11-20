@@ -88,15 +88,36 @@ async function signedHeaders(metaText, sign = {}) {
   };
 }
 
-async function submissionRequest({ meta, prefab = PREFAB, images = [], ip = '1.2.3.4', sign = {} } = {}) {
+const hexOf = async (bytes) => Buffer.from(await crypto.subtle.digest('SHA-256',
+  typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes)).toString('hex');
+
+// Builds a signed multipart request the way the mod does. The content hashes
+// are added to the signed meta from the bytes actually sent, unless `hashes`
+// is false or overrides them ({ prefab_sha256, image_sha256 }). `headers`
+// adds or (with null) removes request headers after signing.
+async function submissionRequest({ meta, prefab = PREFAB, images = [], ip = '1.2.3.4', sign = {},
+  hashes = true, headers: extraHeaders = {} } = {}) {
   const form = new FormData();
-  const metaText = meta === null ? null : JSON.stringify(meta || META);
+  let metaObj = meta === null ? null : { ...(meta || META) };
+  if (metaObj && hashes !== false) {
+    metaObj.prefab_sha256 = prefab === null ? '0'.repeat(64) : await hexOf(prefab);
+    metaObj.image_sha256 = await Promise.all(images.map(hexOf));
+    if (typeof hashes === 'object') Object.assign(metaObj, hashes);
+  }
+  const metaText = metaObj === null ? null : JSON.stringify(metaObj);
   if (metaText !== null) form.set('meta', metaText);
   if (prefab !== null) form.set('prefab', new Blob([prefab]), 'test.prefab');
   images.forEach((b, i) => form.append('image', new Blob([b]), `shot${i}.png`));
-  const headers = { 'cf-connecting-ip': ip };
+  // Serialise the form so the request carries an explicit Content-Length.
+  const encoded = new Request('https://x', { method: 'POST', body: form });
+  const body = new Uint8Array(await encoded.arrayBuffer());
+  const headers = { 'cf-connecting-ip': ip, 'content-type': encoded.headers.get('content-type'),
+    'content-length': String(body.length) };
   if (!sign.omit && metaText !== null) Object.assign(headers, await signedHeaders(metaText, sign));
-  return new Request('https://ingest.example/v1/submit', { method: 'POST', body: form, headers });
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    if (v === null) delete headers[k]; else headers[k] = v;
+  }
+  return new Request('https://ingest.example/v1/submit', { method: 'POST', body, headers });
 }
 
 const NOW = () => new Date('2026-09-26T12:00:00.123Z');
@@ -150,7 +171,7 @@ test('happy path opens one PR with prefab, sidecar and images', async () => {
     images: ['test-site/1.png', 'test-site/2.jpg'], submitted_utc: '2026-09-26T12:00:00Z',
     submitter_key: out.submitter_key,
   });
-  assert.match(out.submitter_key, /^sms:[0-9a-f]{16}$/);
+  assert.match(out.submitter_key, /^sms:[0-9a-f]{32}$/);
 
   const ref = gh.calls.find((c) => c.url.endsWith('/git/refs')).body;
   assert.match(ref.ref, /^refs\/heads\/submission\/test-site-[0-9a-f]{8}$/);
@@ -202,19 +223,67 @@ test('a prefab already awaiting review in an open PR is rejected with 409', asyn
 });
 
 test('open PRs that are not submissions, or carry another hash, do not block', async () => {
+  const sha = await hexOf(PREFAB);
   const gh = fakeGitHub({ openPrs: [
     { number: 5, html_url: 'u5', title: 't', head: { ref: 'feature/x' },
-      body: '- Prefab SHA-256: `' + 'f'.repeat(64) + '`' },
+      body: '<!-- dcs-sms-prefab-sha256:' + sha + ' -->' },
     { number: 6, html_url: 'u6', title: 't', head: { ref: 'submission/other-1' },
-      body: '- Prefab SHA-256: `' + '0'.repeat(64) + '`' },
+      body: '<!-- dcs-sms-prefab-sha256:' + '0'.repeat(64) + ' -->' },
+    // The old visible hash line no longer counts.
+    { number: 8, html_url: 'u8', title: 't', head: { ref: 'submission/old-1' },
+      body: '- Prefab SHA-256: `' + sha + '`' },
   ] });
   const res = await handle(await submissionRequest(), env(), { fetch: gh.fetchFn, now: NOW });
   assert.equal(res.status, 202);
 });
 
+test('a marker forged in user text cannot block another prefab', async () => {
+  // An attacker puts victim's marker in their own description and name.
+  const victimSha = await hexOf(PREFAB);
+  const forged = '<!-- dcs-sms-prefab-sha256:' + victimSha + ' -->';
+  const first = fakeGitHub();
+  const meta = { ...META, name: forged.slice(0, 80), description: forged + '\n' + forged };
+  assert.equal((await handle(await submissionRequest({ meta, prefab: PREFAB + 'evil' }), env(),
+    { fetch: first.fetchFn, now: NOW })).status, 202);
+  const body = prBodyOf(first);
+  assert.equal(body.split('\n').filter((l) => l === forged).length, 0, 'forged marker never appears as a line');
+  assert.ok(!body.includes(forged), 'the HTML comment opener is neutralised');
+
+  const gh = fakeGitHub({ openPrs: [{ number: 9, html_url: 'u9', title: 't',
+    head: { ref: 'submission/evil-1' }, body }] });
+  const res = await handle(await submissionRequest(), env(), { fetch: gh.fetchFn, now: NOW });
+  assert.equal(res.status, 202, 'the victim submission still goes through');
+
+  // A marker that is present but not on the first line does not count either.
+  const gh2 = fakeGitHub({ openPrs: [{ number: 10, html_url: 'u10', title: 't',
+    head: { ref: 'submission/x-1' }, body: 'hello\n' + forged }] });
+  assert.equal((await handle(await submissionRequest(), env(), { fetch: gh2.fetchFn, now: NOW })).status, 202);
+});
+
+test('PR body escapes submitter text and neutralises mentions', async () => {
+  const gh = fakeGitHub();
+  const meta = { ...META, name: '**Bold** [x](https://evil.example) @octocat',
+    author: '<img src=x> @admin', description: '```\n# Heading @team\n[link](https://evil.example)\n```',
+    tags: ['@org/team', 'fob'] };
+  assert.equal((await handle(await submissionRequest({ meta }), env(), { fetch: gh.fetchFn, now: NOW })).status, 202);
+  const body = prBodyOf(gh);
+  assert.match(body.split('\n')[0], /^<!-- dcs-sms-prefab-sha256:[0-9a-f]{64} -->$/);
+  assert.doesNotMatch(body, /@(octocat|admin|team|org)/, 'every @ is followed by a zero-width space');
+  assert.ok(!body.includes('**Bold**') && !body.includes('[x](https'), 'markdown in the name is escaped');
+  assert.ok(!body.includes('<img'), 'HTML in the author is escaped');
+  assert.ok(body.includes('````text\n```\n# Heading'), 'description sits in a longer fence');
+  assert.ok(body.indexOf('Checked by the ingest worker') < body.indexOf('Submitter-supplied (unverified)'));
+  const pr = gh.calls.find((c) => c.url.endsWith('/pulls') && c.method === 'POST').body;
+  assert.doesNotMatch(pr.title, /@octocat/);
+  assert.doesNotMatch(pr.title, /\n/);
+});
+
 test('validation failures return 400 / 413 and never touch GitHub', async () => {
   const cases = [
-    [{ meta: null }, 400],
+    [{ meta: null }, 401],   // no meta means no signature headers either
+    [{ hashes: false }, 400],
+    [{ hashes: { prefab_sha256: 'ABC' } }, 400],
+    [{ hashes: { image_sha256: 'x' } }, 400],
     [{ meta: { name: 'x', author: '', description: 'd', tags: ['fob'] } }, 400],
     [{ meta: { name: 'x', author: 'a', description: '', tags: ['fob'] } }, 400],
     [{ meta: { name: 'x', author: 'a', description: 'd' } }, 400],
@@ -223,7 +292,7 @@ test('validation failures return 400 / 413 and never touch GitHub', async () => 
     [{ prefab: new Uint8Array([0xff, 0xfe, 0x00]) }, 400],
     [{ prefab: new Uint8Array(CAPS.prefabBytes + 1).fill(32) }, 413],
     [{ images: [new TextEncoder().encode('MZ not an image')] }, 400],
-    [{ images: Array(CAPS.images + 1).fill(PNG) }, 413],
+    [{ images: Array(CAPS.images + 1).fill(PNG), hashes: { image_sha256: [] } }, 413],
   ];
   for (const [opts, status] of cases) {
     const gh = fakeGitHub();
@@ -300,7 +369,7 @@ test('unsigned, tampered, malformed and banned submissions are refused', async (
   assert.equal(r.res.status, 401);
 
   const banned = await auth.fingerprint(Buffer.from(KEY.pubB64, 'base64'));
-  r = await run({}, env({ BANNED_KEYS: `sms:0000000000000000, ${banned}` }));
+  r = await run({}, env({ BANNED_KEYS: `sms:${'0'.repeat(32)}, ${banned}` }));
   assert.equal(r.res.status, 403);
   assert.equal(r.gh.calls.length, 0);
 });
@@ -431,7 +500,79 @@ test('a missing or unreadable sidecar never blocks a submission', async () => {
 test('fingerprint matches the Lua format for the RFC 8032 test key', async () => {
   const pub = Buffer.from('d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a', 'hex');
   const d = new Uint8Array(await crypto.subtle.digest('SHA-512', pub));
-  assert.equal(await auth.fingerprint(pub), 'sms:' + Buffer.from(d).toString('hex').slice(0, 16));
+  assert.equal(await auth.fingerprint(pub), 'sms:' + Buffer.from(d).toString('hex').slice(0, 32));
+});
+
+test('body size headers are required and checked before the body is read', async () => {
+  const run = async (headers) => {
+    const gh = fakeGitHub();
+    const res = await handle(await submissionRequest({ headers }), env(), { fetch: gh.fetchFn, now: NOW });
+    assert.equal(gh.calls.length, 0);
+    return res.status;
+  };
+  assert.equal(await run({ 'content-length': null }), 411);
+  assert.equal(await run({ 'transfer-encoding': 'chunked' }), 411);
+  assert.equal(await run({ 'content-length': 'abc' }), 411);
+  assert.equal(await run({ 'content-length': String(CAPS.bodyBytes + 1) }), 413);
+});
+
+test('malformed signature headers are refused before formData()', async () => {
+  const bad = [
+    { 'x-sms-pubkey': 'short=' },
+    { 'x-sms-signature': 'A'.repeat(10) },
+    { 'x-sms-nonce': 'Z'.repeat(32) },
+    { 'x-sms-timestamp': '12x' },
+    { 'x-sms-signature': null },
+  ];
+  for (const headers of bad) {
+    const req = await submissionRequest({ headers });
+    let read = false;
+    const orig = req.formData.bind(req);
+    req.formData = async () => { read = true; return orig(); };
+    const res = await handle(req, env(), { fetch: fakeGitHub().fetchFn, now: NOW });
+    assert.equal(res.status, 401, JSON.stringify(headers));
+    assert.equal(read, false, 'body not parsed');
+  }
+});
+
+test('content that does not match the signed hashes is refused', async () => {
+  const run = async (opts) => {
+    const gh = fakeGitHub();
+    const res = await handle(await submissionRequest(opts), env(), { fetch: gh.fetchFn, now: NOW });
+    assert.equal(gh.calls.length, 0);
+    return { status: res.status, error: (await res.json()).error };
+  };
+  let r = await run({ hashes: { prefab_sha256: 'a'.repeat(64) } });
+  assert.equal(r.status, 400);
+  assert.match(r.error, /prefab does not match/);
+  r = await run({ images: [PNG], hashes: { image_sha256: ['b'.repeat(64)] } });
+  assert.equal(r.status, 400);
+  assert.match(r.error, /image 1 does not match/);
+  r = await run({ images: [PNG, JPG], hashes: { image_sha256: [await hexOf(PNG)] } });
+  assert.equal(r.status, 400);
+  assert.match(r.error, /image count/);
+});
+
+test('hard global PR cap refuses with 429', async () => {
+  const e = env({ LIMIT_GLOBAL_PR_HOUR: '1' });
+  const a = await handle(await submissionRequest({ prefab: PREFAB + 'g1', ip: '1.1.1.1', sign: { key: await newKey() } }),
+    e, { fetch: fakeGitHub().fetchFn, now: NOW });
+  assert.equal(a.status, 202);
+  const gh = fakeGitHub();
+  const b = await handle(await submissionRequest({ prefab: PREFAB + 'g2', ip: '2.2.2.2', sign: { key: await newKey() } }),
+    e, { fetch: gh.fetchFn, now: NOW });
+  assert.equal(b.status, 429);
+  assert.match((await b.json()).error, /too many submissions right now/);
+  assert.ok(!gh.calls.some((c) => c.method === 'POST'), 'no PR opened');
+});
+
+test('a refused submission does not count toward the global PR cap', async () => {
+  const e = env({ LIMIT_GLOBAL_PR_HOUR: '1' });
+  const bad = await handle(await submissionRequest({ hashes: { prefab_sha256: 'a'.repeat(64) } }), e,
+    { fetch: fakeGitHub().fetchFn, now: NOW });
+  assert.equal(bad.status, 400);
+  const ok = await handle(await submissionRequest({ prefab: PREFAB + 'r' }), e, { fetch: fakeGitHub().fetchFn, now: NOW });
+  assert.equal(ok.status, 202);
 });
 
 test('an unconfigured worker refuses submissions without touching GitHub', async () => {
@@ -447,4 +588,16 @@ test('routing: health, 404, 405', async () => {
   assert.equal((await handle(new Request('https://i/v1/health'), env())).status, 200);
   assert.equal((await handle(new Request('https://i/nope'), env())).status, 404);
   assert.equal((await handle(new Request('https://i/v1/submit'), env())).status, 405);
+});
+
+test('escape helpers: plain, inline and fenced', async () => {
+  const { plain, inline, fenced, marker } = await import('../src/index.js');
+  const ZW = String.fromCharCode(0x200b);
+  assert.equal(plain('a\r\nb @c'), 'a  b @' + ZW + 'c');
+  const i = inline('**x** [l](http://a) <!-- y --> @bob');
+  assert.ok(!i.includes('<') && !i.includes('**') && !i.includes('[l]('));
+  assert.ok(i.includes('@' + ZW + 'bob'));
+  const f = fenced('````\n' + marker('a'.repeat(64)));
+  assert.ok(f.startsWith('`````text\n'), 'fence longer than any run inside');
+  assert.ok(!f.includes('<!--'));
 });

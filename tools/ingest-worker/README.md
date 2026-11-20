@@ -12,18 +12,19 @@ Plain JavaScript, no dependencies, no build step.
 
 | Part | Content |
 |---|---|
-| `meta` | JSON: `name`, `author`, `description` (all required), `tags[]`, `client` |
+| `meta` | JSON: `name`, `author`, `description`, `prefab_sha256` (all required), `image_sha256[]`, `tags[]`, `client` |
 | `prefab` | the `.prefab` file (≤ 2 MB, UTF-8) |
 | `image` | 0–6 PNG/JPEG files (≤ 8 MB each; total body ≤ 24 MB) |
 
 | Status | Body |
 |---|---|
 | `202` | `{submission_id, pr_url, submitter_key}` |
-| `400` / `413` | `{error}` — bad or oversized submission |
+| `400` / `413` | `{error}` — bad or oversized submission, or content that doesn't match the signed hashes |
+| `411` | `{error}` — no `Content-Length`, or any `Transfer-Encoding` |
 | `401` | `{error}` — unsigned, bad signature, clock off by more than 5 minutes, or a replayed request |
 | `403` | `{error}` — the submitter key is banned |
 | `409` | `{error, existing}` — identical prefab already in the catalog; `{error, existing, pr_url}` — identical prefab awaiting review in an open submission PR |
-| `429` | `{error}` + `Retry-After` — per-IP hourly, or per-key hourly/daily limit |
+| `429` | `{error}` + `Retry-After` — per-IP hourly, per-key hourly/daily, or the global PR cap |
 | `502` | `{error}` — GitHub call failed |
 
 `GET /v1/health` → `{ok: true}`.
@@ -47,12 +48,23 @@ which the mod creates on first use and keeps in
 | `X-SMS-Signature` | base64 Ed25519 signature over `dcs-sms-submit/1\n<pubkey b64>\n<ts>\n<nonce>\n<meta part bytes>` |
 
 The key is **trusted on first use**: the first accepted submission registers
-it, and the PR body shows its fingerprint (`sms:` + 16 hex of SHA-512 of the
+it, and the PR body shows its fingerprint (`sms:` + 32 hex of SHA-512 of the
 key) and how many earlier submissions it has made. The fingerprint is also
 written to the sidecar as `submitter_key`. The first key to submit under an
 author name claims it. A later submission using that name from another key
 is **flagged**, not refused: label `needs-review: handle-conflict` plus a note in
 the PR. This proves "same submitter as before", never who they are.
+
+`meta.prefab_sha256` and `meta.image_sha256[]` (lowercase hex SHA-256 of the
+prefab and of each image, in order) are inside the signed meta, so the
+signature covers the files too. The worker refuses a submission whose bytes
+don't match.
+
+**The submitter key is not an identity or a security boundary.** Anyone can
+make a new key for free, so per-key limits, author-name claims and
+`BANNED_KEYS` are advisory: they slow down and flag, they don't stop a
+determined sender. The real gates are the per-IP limit, the hard global PR
+cap and the human merge.
 
 Other protections: size caps, per-IP and per-key limits, a global hourly
 breaker (past it, PRs open as drafts), and the manual merge. The spec's
@@ -135,7 +147,8 @@ set to a real `owner/name`, the worker answers every submission with `503`.
 | `LIMIT_PER_KEY_HOUR` | `5` | submissions per submitter key per hour |
 | `LIMIT_PER_KEY_DAY` | `20` | submissions per submitter key per day |
 | `LIMIT_GLOBAL_HOUR` | `60` | submissions per hour (all IPs) before PRs open as drafts |
-| `BANNED_KEYS` | empty | comma-separated key fingerprints (`sms:…`) refused with `403` |
+| `LIMIT_GLOBAL_PR_HOUR` | `100` | hard cap on PRs opened per hour (all IPs and keys); past it, `429` |
+| `BANNED_KEYS` | empty | comma-separated key fingerprints (`sms:…`) refused with `403` (advisory: a new key gets round it) |
 
 ### 6. Create the GitHub token
 
@@ -226,7 +239,7 @@ The mod also needs the LuaSec payload in `Saved Games\DCS\dcs-sms\lib\`
 - **Redeploy after code changes:** `npx wrangler deploy -c wrangler.local.toml`.
 - **Live logs:** `npx wrangler tail -c wrangler.local.toml` streams every request, including the
   GitHub error behind a `502`.
-- **Ban a submitter key:** add its fingerprint (from the PR body) to `BANNED_KEYS` and redeploy. Regenerating a key is free, but they lose their history and any author name the old key claimed.
+- **Ban a submitter key:** add its fingerprint (from the PR body) to `BANNED_KEYS` and redeploy. This is advisory: regenerating a key is free, but they lose their history and any author name the old key claimed. For a flood, lower `LIMIT_GLOBAL_PR_HOUR`.
 - **Rotate the token** (or when it expires): create a new one (step 6), run
   `npx wrangler secret put GITHUB_TOKEN -c wrangler.local.toml` again. Takes effect immediately, no
   redeploy.

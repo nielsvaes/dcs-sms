@@ -98,13 +98,63 @@ export function parseMeta(text) {
   const description = requiredString(meta, 'description', CAPS.description);
   const tags = cleanTags(meta.tags);
   if (tags.length === 0) throw new SubmissionError(400, 'meta.tags needs at least one tag');
+  // Content hashes, inside the signed meta, so the signature covers the prefab
+  // and image bytes too (checked in verifyContentHashes).
+  const prefabSha = meta.prefab_sha256;
+  if (typeof prefabSha !== 'string' || !SHA256_HEX.test(prefabSha)) {
+    throw new SubmissionError(400, 'meta.prefab_sha256 is missing or malformed; update the dcs-sms mod');
+  }
+  const imageSha = meta.image_sha256 === undefined ? [] : meta.image_sha256;
+  if (!Array.isArray(imageSha) || imageSha.length > CAPS.images ||
+      !imageSha.every((h) => typeof h === 'string' && SHA256_HEX.test(h))) {
+    throw new SubmissionError(400, 'meta.image_sha256 is malformed');
+  }
   return {
     name,
     author,
     description,
     tags,
     client: typeof meta.client === 'string' ? meta.client.slice(0, 64) : '',
+    prefab_sha256: prefabSha,
+    image_sha256: imageSha,
   };
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+export async function sha256Hex(bytes) {
+  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// The signed meta names the SHA-256 of the prefab and of each image, in order.
+// Any mismatch means the bytes are not the ones the key holder signed.
+export async function verifyContentHashes(sub) {
+  if ((await sha256Hex(sub.prefab)) !== sub.meta.prefab_sha256) {
+    throw new SubmissionError(400, 'prefab does not match its signed hash');
+  }
+  if (sub.images.length !== sub.meta.image_sha256.length) {
+    throw new SubmissionError(400, 'image count does not match the signed hashes');
+  }
+  for (let i = 0; i < sub.images.length; i++) {
+    if ((await sha256Hex(sub.images[i].bytes)) !== sub.meta.image_sha256[i]) {
+      throw new SubmissionError(400, `image ${i + 1} does not match its signed hash`);
+    }
+  }
+}
+
+// Size gate run before the body is read. A chunked or length-less body would
+// make the 24 MB cap meaningless (formData() buffers everything), so both are
+// refused outright. The mod always sends Content-Length.
+export function checkBodyHeaders(headers) {
+  if (headers.get('transfer-encoding') !== null) {
+    throw new SubmissionError(411, 'chunked uploads are not accepted; send Content-Length');
+  }
+  const raw = headers.get('content-length');
+  if (raw === null || !/^\d{1,10}$/.test(raw.trim())) {
+    throw new SubmissionError(411, 'Content-Length is required');
+  }
+  if (Number(raw) > CAPS.bodyBytes) throw new SubmissionError(413, 'submission is larger than 24 MB');
 }
 
 async function partBytes(part) {
@@ -115,8 +165,7 @@ async function partBytes(part) {
 //   { meta, metaText, prefab: Uint8Array, images: [{ bytes, ext }] }
 // Throws SubmissionError on anything the client should be told about.
 export async function parseSubmission(request) {
-  const declared = Number(request.headers.get('content-length') || 0);
-  if (declared > CAPS.bodyBytes) throw new SubmissionError(413, 'submission is larger than 24 MB');
+  checkBodyHeaders(request.headers);
 
   const type = request.headers.get('content-type') || '';
   if (!type.toLowerCase().startsWith('multipart/form-data')) {

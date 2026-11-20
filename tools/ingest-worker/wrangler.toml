@@ -11,6 +11,8 @@ LIMIT_PER_IP_HOUR = "10"
 LIMIT_PER_KEY_HOUR = "5"
 LIMIT_PER_KEY_DAY = "20"
 LIMIT_GLOBAL_HOUR = "60"
+# Hard cap on PRs opened per hour, all submitters together; past it, 429.
+LIMIT_GLOBAL_PR_HOUR = "100"
 # Comma-separated submitter-key fingerprints (sms:…) to refuse with 403.
 BANNED_KEYS = ""
 

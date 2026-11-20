@@ -12,10 +12,12 @@
 // submitter as before", never who they are. An author name belongs to the key
 // behind its earliest merged catalog entry, so unmerged PRs claim nothing. The
 // shared-key HMAC layer from the spec is not implemented. Other protections:
-// size caps, per-IP and per-key limits, the global draft breaker, and the
-// manual merge.
+// size caps, per-IP and per-key limits, the global draft breaker, the hard
+// global PR cap, and the manual merge. Keys cost nothing to make, so per-key
+// limits and BANNED_KEYS are advisory, not a security boundary.
 
-import { parseSubmission, buildSidecar, slugify, SubmissionError } from './submission.js';
+import { parseSubmission, buildSidecar, slugify, sha256Hex, verifyContentHashes,
+  checkBodyHeaders, SubmissionError } from './submission.js';
 import { makeClient } from './github.js';
 import * as ratelimit from './ratelimit.js';
 import * as auth from './auth.js';
@@ -30,11 +32,6 @@ function json(status, body, headers = {}) {
   });
 }
 
-async function sha256Hex(bytes) {
-  const d = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  return Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 function config(env) {
   return {
     repo: env.GITHUB_REPO,
@@ -43,6 +40,8 @@ function config(env) {
     perKeyHour: Number(env.LIMIT_PER_KEY_HOUR || 5),
     perKeyDay: Number(env.LIMIT_PER_KEY_DAY || 20),
     globalDraft: Number(env.LIMIT_GLOBAL_HOUR || 60),
+    // Hard cap on PRs opened per hour across all submitters; past it, 429.
+    globalPrHour: Number(env.LIMIT_GLOBAL_PR_HOUR || 100),
     banned: String(env.BANNED_KEYS || '').split(',').map((k) => k.trim()).filter(Boolean),
   };
 }
@@ -77,33 +76,84 @@ async function freeSlug(gh, cfg, base, index) {
   throw new SubmissionError(409, 'could not find a free name for this prefab; rename it and retry');
 }
 
-// The PR-body line carrying the prefab hash. findOpenSubmission matches on it,
-// so prBody and the duplicate check must share this exact format.
-function shaLine(sha) {
-  return `- Prefab SHA-256: \`${sha}\``;
+// First line of every PR body the worker writes. findOpenSubmission matches
+// only a body whose first line is exactly this, and user text can never start
+// the body or contain "<!--" (see inline/fenced), so the marker is
+// worker-only and can't be forged to block another submission.
+export function marker(sha) {
+  return '<!-- dcs-sms-prefab-sha256:' + sha + ' -->';
 }
 
+const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g;
+
+// Stop @mentions from notifying anyone: a zero-width space after the @.
+function noMentions(s) {
+  return String(s).replace(/@/g, '@\u200b');
+}
+
+// Plain one-line text (PR title, commit message): no newlines or control
+// characters, no mentions.
+export function plain(s) {
+  return noMentions(String(s).replace(/[\r\n\t]/g, ' ').replace(CONTROL, ' '));
+}
+
+// Untrusted text shown inline in markdown: one line, HTML and markdown
+// punctuation escaped (so no links, images, emphasis or HTML comments), no
+// mentions.
+export function inline(s) {
+  return noMentions(String(s)
+    .replace(/[\r\n\t]/g, ' ')
+    .replace(CONTROL, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/[\\`*_{}[\]()#+\-.!|~:]/g, '\\$&'));
+}
+
+// Untrusted multi-line text as a fenced code block, so nothing in it renders.
+// The fence is one backtick longer than the longest backtick run inside.
+export function fenced(s) {
+  const body = noMentions(String(s).replace(/\r\n?/g, '\n').replace(CONTROL, ' ')
+    .replace(/<!--/g, '<!\u200b--'));
+  const longest = Math.max(0, ...(body.match(/`+/g) || []).map((r) => r.length));
+  const fence = '`'.repeat(Math.max(3, longest + 1));
+  return fence + 'text\n' + body + '\n' + fence;
+}
+
+// Worker-written trust lines first, then the submitter's text, escaped and
+// labelled as unverified.
 function prBody(meta, sha, draft, who) {
   const lines = [
-    `**${meta.name}** by **${meta.author}** (self-declared)`,
+    marker(sha),
+    '### Checked by the ingest worker',
     '',
-    meta.description,
-    '',
-    `- Tags: ${meta.tags.length ? meta.tags.join(', ') : '(none)'}`,
-    shaLine(sha),
-    `- Submitter key: \`${who.fingerprint}\` — ${who.priorSubmissions === 0
+    '- Prefab SHA-256: `' + sha + '`',
+    '- Submitter key: `' + who.fingerprint + '` — ' + (who.priorSubmissions === 0
       ? 'first submission from this key'
-      : `${who.priorSubmissions} earlier submission(s) from this key`}`,
-    `- Client: ${meta.client || '(unknown)'}`,
+      : who.priorSubmissions + ' earlier submission(s) from this key'),
   ];
   if (who.handleConflict) {
-    lines.push('', `> **Author name conflict:** merged catalog entries by "${meta.author}" were ` +
-      `submitted with a different key (\`${who.handleOwner}\`). Check this isn't someone else's ` +
+    lines.push('', '> **Author name conflict:** merged catalog entries by this author name were ' +
+      'submitted with a different key (`' + who.handleOwner + "`). Check this isn't someone else's " +
       'name before merging.');
   }
   if (draft) lines.push('', '> Opened as a draft: the hourly submission breaker tripped.');
-  lines.push('', '_Submitted from the Mission Editor via the dcs-sms ingest worker. ' +
-    'The key proves the same submitter as before, not who they are._');
+  lines.push(
+    '',
+    '_The key proves the same submitter as before, not who they are._',
+    '',
+    '### Submitter-supplied (unverified)',
+    '',
+    '- Name: ' + inline(meta.name),
+    '- Author (self-declared): ' + inline(meta.author),
+    '- Tags: ' + (meta.tags.length ? meta.tags.map(inline).join(', ') : '(none)'),
+    '- Client: ' + inline(meta.client || '(unknown)'),
+    '- Description:',
+    '',
+    fenced(meta.description),
+    '',
+    '_Submitted from the Mission Editor via the dcs-sms ingest worker._',
+  );
   return lines.join('\n');
 }
 
@@ -117,20 +167,33 @@ export async function submit(request, env, deps = {}) {
     throw new ConfigError('GITHUB_REPO is not configured');
   }
 
-  const sub = await parseSubmission(request);
   const nowSec = Math.floor(now().getTime() / 1000);
+  const ip = request.headers.get('cf-connecting-ip') || '';
+  // Cheap gates before the body is read: IP limit (read-only), body size
+  // headers, and the shape of the signature headers.
+  const early = await ratelimit.peekIp(env.RATE_KV, ip, cfg, nowSec);
+  if (!early.allowed) {
+    return json(429, { error: 'too many submissions; try again later' },
+      { 'retry-after': String(early.retryAfter) });
+  }
+  checkBodyHeaders(request.headers);
+  auth.checkHeaderShape(request.headers);
+
+  const sub = await parseSubmission(request);
   const signer = await auth.verify(request.headers, sub.metaText,
     { kv: env.RATE_KV, nowSec, banned: cfg.banned });
+  // The signed meta carries the content hashes; this ties the bytes to the key.
+  await verifyContentHashes(sub);
 
-  const ip = request.headers.get('cf-connecting-ip') || '';
   const rl = await ratelimit.check(env.RATE_KV, ip, cfg, nowSec, signer.fingerprint);
   if (!rl.allowed) {
     const why = rl.reason === 'key-day' ? 'too many submissions today; try again tomorrow'
-      : 'too many submissions; try again later';
+      : rl.reason === 'global' ? 'the catalog is getting too many submissions right now; try again later'
+        : 'too many submissions; try again later';
     return json(429, { error: why }, { 'retry-after': String(rl.retryAfter) });
   }
 
-  const sha = await sha256Hex(sub.prefab);
+  const sha = sub.meta.prefab_sha256;   // checked by verifyContentHashes
   const index = await loadIndex(fetchFn, cfg);
   const dup = index.find((e) => e.sha256 === sha);
   if (dup) return json(409, { error: 'this prefab is already in the catalog', existing: dup.name });
@@ -138,12 +201,12 @@ export async function submit(request, env, deps = {}) {
   const gh = makeClient({ token: env.GITHUB_TOKEN, repo: cfg.repo, fetchFn });
   // A byte-identical prefab still awaiting review is also a duplicate, or
   // repeated Submit clicks fill the queue with copies. Matched on the hash
-  // line prBody() writes. Closed PRs don't count: a rejected submission can
+  // marker line prBody() writes first. Closed PRs don't count: a rejected submission can
   // be fixed and resent. `existing` keeps older clients' "Already in the
   // catalog as …" message truthful; newer ones use pr_url.
-  const pending = await gh.findOpenSubmission(shaLine(sha));
+  const pending = await gh.findOpenSubmission(marker(sha));
   if (pending) {
-    const name = pending.title.replace(/^Community submission: /, '');
+    const name = pending.title.replace(/^Community submission: /, '').split(String.fromCharCode(0x200b)).join('');
     return json(409, {
       error: 'this prefab is already awaiting review',
       existing: `${name} (awaiting review)`,
@@ -175,8 +238,8 @@ export async function submit(request, env, deps = {}) {
     base: cfg.base,
     branch: `submission/${slug}-${submissionId.slice(0, 8)}`,
     files,
-    message: `add prefab: ${sub.meta.name}`,
-    title: `Community submission: ${sub.meta.name}`,
+    message: `add prefab: ${plain(sub.meta.name)}`,
+    title: `Community submission: ${plain(sub.meta.name)}`,
     body: prBody(sub.meta, sha, rl.draft, who),
     draft: rl.draft,
     labels: who.handleConflict
@@ -186,6 +249,7 @@ export async function submit(request, env, deps = {}) {
   // Only an accepted submission registers the key. The author name is not
   // claimed here; merging the PR is what makes it count (identity.handleOwner).
   await identity.record(env.RATE_KV, signer.fingerprint, stamp);
+  await ratelimit.recordPr(env.RATE_KV, nowSec);
   return json(202, { submission_id: submissionId, pr_url: pr.url, submitter_key: signer.fingerprint });
 }
 

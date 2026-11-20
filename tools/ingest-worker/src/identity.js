@@ -18,7 +18,7 @@ export function normalizeHandle(author) {
 // (Workers cap subrequests per request).
 export const MAX_SIDECAR_READS = 10;
 
-const FINGERPRINT = /^sms:[0-9a-f]{16}$/;
+const FINGERPRINT = /^sms:[0-9a-f]{32}$/;
 
 // The sidecar next to a catalog prefab: prefabs/x.prefab -> prefabs/x.meta.json.
 export function sidecarPath(prefabPath) {

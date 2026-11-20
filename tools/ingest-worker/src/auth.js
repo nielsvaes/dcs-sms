@@ -30,10 +30,31 @@ function hex(bytes) {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// 'sms:' + first 16 hex chars of SHA-512(pubkey) — matches share_identity.lua.
+// 'sms:' + first 32 hex chars (128 bits) of SHA-512(pubkey) — matches
+// share_identity.lua. 0.29.0 and older used 16 hex chars; no catalog entries
+// with keys are live yet, so there is no migration.
+export const FINGERPRINT_HEX = 32;
 export async function fingerprint(pub) {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-512', pub));
-  return 'sms:' + hex(d).slice(0, 16);
+  return 'sms:' + hex(d).slice(0, FINGERPRINT_HEX);
+}
+
+// Cheap shape check of the signature headers, run BEFORE the body is read so
+// unsigned or malformed requests never cost a multipart parse. verify() repeats
+// these checks and does the crypto. Throws SubmissionError(401).
+export function checkHeaderShape(headers) {
+  const pubB64 = headers.get('x-sms-pubkey');
+  const tsRaw = headers.get('x-sms-timestamp');
+  const nonce = headers.get('x-sms-nonce');
+  const sigB64 = headers.get('x-sms-signature');
+  if (!pubB64 || !tsRaw || !nonce || !sigB64) {
+    throw unauthorized('unsigned submission; update the dcs-sms mod to share prefabs');
+  }
+  // 32-byte key = 44 base64 chars, 64-byte signature = 88.
+  if (!/^[A-Za-z0-9+/]{43}=$/.test(pubB64)) throw unauthorized('malformed public key');
+  if (!/^[A-Za-z0-9+/]{86}==$/.test(sigB64)) throw unauthorized('malformed signature');
+  if (!/^[0-9a-f]{32}$/.test(nonce)) throw unauthorized('malformed nonce');
+  if (!/^\d{1,12}$/.test(tsRaw)) throw unauthorized('malformed timestamp');
 }
 
 export function message(pubB64, ts, nonce, metaText) {

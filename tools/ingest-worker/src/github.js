@@ -54,14 +54,17 @@ export function makeClient({ token, repo, fetchFn = fetch }) {
       return r !== null;
     },
 
-    // First open submission PR (branch `submission/…`) whose body contains
-    // `needle`, or null. Only the first page (100 PRs) is scanned — far more
-    // than a manually-reviewed queue should ever hold.
-    async findOpenSubmission(needle) {
+    // First open submission PR (branch `submission/…`) whose body's FIRST
+    // line is exactly `marker`, or null. The worker writes that line itself
+    // and neutralises `<!--` in all user text, so a submitter cannot forge it
+    // to block someone else's prefab. Only the first page (100 PRs) is
+    // scanned — far more than a manually-reviewed queue should ever hold.
+    async findOpenSubmission(marker) {
       const prs = await call('GET', '/pulls?state=open&per_page=100');
       for (const pr of prs || []) {
         const ref = (pr.head && pr.head.ref) || '';
-        if (ref.startsWith('submission/') && (pr.body || '').includes(needle)) {
+        const first = String(pr.body || '').split(/\r?\n/, 1)[0];
+        if (ref.startsWith('submission/') && first === marker) {
           return { number: pr.number, url: pr.html_url, title: pr.title || '' };
         }
       }
